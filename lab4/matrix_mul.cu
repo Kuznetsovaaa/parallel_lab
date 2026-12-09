@@ -2,14 +2,13 @@
 #include <cuda_runtime.h>
 #include <cstdlib>
 #include <ctime>
+#include <vector>
 
-#define N 1024 
-#define BLOCK_SIZE 16
+#define BLOCK_SIZE 32
 
 __global__ void matrixMulKernel(float* A, float* B, float* C, int n) {
     int row = blockIdx.y * blockDim.y + threadIdx.y;
     int col = blockIdx.x * blockDim.x + threadIdx.x;
-
     if (row < n && col < n) {
         float sum = 0.0f;
         for (int i = 0; i < n; ++i) {
@@ -19,61 +18,56 @@ __global__ void matrixMulKernel(float* A, float* B, float* C, int n) {
     }
 }
 
-#define CHECK_CUDA_ERROR(call) \
-do { \
-    cudaError_t err = call; \
-    if (err != cudaSuccess) { \
-        std::cerr << "CUDA Error: " << cudaGetErrorString(err) << " at line " << __LINE__ << std::endl; \
-        exit(EXIT_FAILURE); \
-    } \
-} while(0)
-
 int main() {
-    int n = N;
-    size_t size = n * n * sizeof(float);
-
-    float *h_A = (float*)malloc(size);
-    float *h_B = (float*)malloc(size);
-    float *h_C = (float*)malloc(size);
-
-    srand(time(NULL));
-    for (int i = 0; i < n * n; ++i) {
-        h_A[i] = (float)(rand() % 100) / 10.0f;
-        h_B[i] = (float)(rand() % 100) / 10.0f;
-    }
-
-    float *d_A, *d_B, *d_C;
-    CHECK_CUDA_ERROR(cudaMalloc(&d_A, size));
-    CHECK_CUDA_ERROR(cudaMalloc(&d_B, size));
-    CHECK_CUDA_ERROR(cudaMalloc(&d_C, size));
-
-    CHECK_CUDA_ERROR(cudaMemcpy(d_A, h_A, size, cudaMemcpyHostToDevice));
-    CHECK_CUDA_ERROR(cudaMemcpy(d_B, h_B, size, cudaMemcpyHostToDevice));
-
-    dim3 blockSize(BLOCK_SIZE, BLOCK_SIZE);
-    dim3 gridSize((n + blockSize.x - 1) / blockSize.x, (n + blockSize.y - 1) / blockSize.y);
-
-    cudaEvent_t start, stop;
-    cudaEventCreate(&start);
-    cudaEventCreate(&stop);
-
-    cudaEventRecord(start);
-    matrixMulKernel<<<gridSize, blockSize>>>(d_A, d_B, d_C, n);
-    cudaEventRecord(stop);
+    int sizes[] = {200, 400, 800, 1200, 1600, 2000};
     
-    CHECK_CUDA_ERROR(cudaGetLastError());
-    CHECK_CUDA_ERROR(cudaDeviceSynchronize());
+    std::cout << "Размер\tВремя (ms)" << std::endl;
+    std::cout << "------------------------" << std::endl;
 
-    float milliseconds = 0;
-    cudaEventElapsedTime(&milliseconds, start, stop);
+    for (int s = 0; s < 6; ++s) {
+        int n = sizes[s];
+        size_t size = n * n * sizeof(float);
 
-    std::cout << "Размер матрицы: " << n << "x" << n << std::endl;
-    std::cout << "Размер блока: " << BLOCK_SIZE << "x" << BLOCK_SIZE << std::endl;
-    std::cout << "Время выполнения (CUDA): " << milliseconds << " ms" << std::endl;
+        float *h_A = (float*)malloc(size);
+        float *h_B = (float*)malloc(size);
+        
+        for (int i = 0; i < n * n; ++i) {
+            h_A[i] = (float)(rand() % 100) / 10.0f;
+            h_B[i] = (float)(rand() % 100) / 10.0f;
+        }
 
-    free(h_A); free(h_B); free(h_C);
-    cudaFree(d_A); cudaFree(d_B); cudaFree(d_C);
-    cudaEventDestroy(start); cudaEventDestroy(stop);
+        float *d_A, *d_B, *d_C;
+        cudaMalloc(&d_A, size);
+        cudaMalloc(&d_B, size);
+        cudaMalloc(&d_C, size);
+
+        cudaMemcpy(d_A, h_A, size, cudaMemcpyHostToDevice);
+        cudaMemcpy(d_B, h_B, size, cudaMemcpyHostToDevice);
+
+        dim3 blockSize(BLOCK_SIZE, BLOCK_SIZE);
+        dim3 gridSize((n + blockSize.x - 1) / blockSize.x, (n + blockSize.y - 1) / blockSize.y);
+
+        matrixMulKernel<<<gridSize, blockSize>>>(d_A, d_B, d_C, n);
+        cudaDeviceSynchronize();
+
+        cudaEvent_t start, stop;
+        cudaEventCreate(&start);
+        cudaEventCreate(&stop);
+
+        cudaEventRecord(start);
+        matrixMulKernel<<<gridSize, blockSize>>>(d_A, d_B, d_C, n);
+        cudaEventRecord(stop);
+        cudaDeviceSynchronize();
+
+        float milliseconds = 0;
+        cudaEventElapsedTime(&milliseconds, start, stop);
+
+        std::cout << n << "\t" << milliseconds << std::endl;
+
+        free(h_A); free(h_B);
+        cudaFree(d_A); cudaFree(d_B); cudaFree(d_C);
+        cudaEventDestroy(start); cudaEventDestroy(stop);
+    }
 
     return 0;
 }
